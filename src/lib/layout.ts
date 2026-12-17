@@ -32,32 +32,21 @@ export function mapLayout(shapes: Shape[], box: Box): Map<string, Place> {
 export const LABEL_H = 22;
 const LABEL_MIN_W = 44;
 const LABEL_MAX_W = 150;
+const LABEL_PAD = 4;
 
-let ruler: CanvasRenderingContext2D | null | undefined;
-const widths = new Map<string, number>();
+/** Measures a label in uppercase; the stage supplies one that uses its own canvas font. */
+export type Measure = (text: string) => number;
 
-/** Ancho real del nombre en mayúsculas (9.5px, peso 500) si hay canvas; si no, una estimación holgada. */
-function textWidth(upper: string): number {
-  const known = widths.get(upper);
-  if (known !== undefined) return known;
-  if (ruler === undefined) {
-    ruler =
-      typeof document === "undefined"
-        ? null
-        : document.createElement("canvas").getContext("2d");
-    if (ruler) ruler.font = "500 9.5px Inter, system-ui, sans-serif";
-  }
-  const w = ruler ? ruler.measureText(upper).width * 1.08 : upper.length * 7.2;
-  widths.set(upper, w);
-  return w;
-}
-
-/** Ancho que necesita el nombre para no cortarse; la etiqueta ocupa su celda, hasta un tope. */
-export const labelWidth = (name: string) =>
-  Math.min(
-    LABEL_MAX_W,
-    Math.max(LABEL_MIN_W, Math.ceil(textWidth(name.toUpperCase()) + 4)),
-  );
+/**
+ * Width a label needs, clamped to `[LABEL_MIN_W, LABEL_MAX_W]`. The same function sizes the cell
+ * when packing and the text when drawing, so both agree. Without a measurer (OG images, server
+ * rendering) labels keep the plain minimum and their geometry does not move.
+ */
+export const labelWidth = (name: string, measure?: Measure) => {
+  if (!measure) return LABEL_MIN_W;
+  const w = Math.ceil(measure(name.toUpperCase())) + LABEL_PAD;
+  return Math.min(LABEL_MAX_W, Math.max(LABEL_MIN_W, w));
+};
 
 type Row = { items: Shape[]; w: number; h: number; labeled: boolean };
 
@@ -67,6 +56,7 @@ function pack(
   width: number,
   gap: number,
   all: boolean,
+  measure?: Measure,
 ): Row[] {
   const rows: Row[] = [];
   let row: Row = { items: [], w: 0, h: 0, labeled: false };
@@ -74,7 +64,7 @@ function pack(
     const w = Math.max((sh.bbox[2] - sh.bbox[0]) * s, 1);
     const h = Math.max((sh.bbox[3] - sh.bbox[1]) * s, 1);
     const labeled = all || w >= LABEL_MIN_W;
-    const cell = Math.max(w, labeled ? labelWidth(sh.name) : 0);
+    const cell = Math.max(w, labeled ? labelWidth(sh.name, measure) : 0);
     if (row.items.length && row.w + gap + cell > width) {
       rows.push(row);
       row = { items: [], w: 0, h: 0, labeled: false };
@@ -101,6 +91,7 @@ export function gridLayout(
   order: Shape[],
   box: Box,
   all = false,
+  measure?: Measure,
 ): Map<string, Place> {
   const width = box.w - 2 * box.pad;
   const gapFor = (s: number) => Math.max(4, Math.min(18, s * 6));
@@ -109,7 +100,7 @@ export function gridLayout(
   for (let i = 0; i < 40; i++) {
     const mid = (lo + hi) / 2;
     if (
-      height(pack(order, mid, width, gapFor(mid), all), gapFor(mid)) <=
+      height(pack(order, mid, width, gapFor(mid), all, measure), gapFor(mid)) <=
       box.h - 2 * box.pad
     )
       lo = mid;
@@ -117,7 +108,7 @@ export function gridLayout(
   }
   const s = lo;
   const gap = gapFor(s);
-  const rows = pack(order, s, width, gap, all);
+  const rows = pack(order, s, width, gap, all, measure);
   const out = new Map<string, Place>();
   let y = box.pad + (box.h - 2 * box.pad - height(rows, gap)) / 2;
   for (const row of rows) {
@@ -126,7 +117,7 @@ export function gridLayout(
       const w = (sh.bbox[2] - sh.bbox[0]) * s;
       const h = (sh.bbox[3] - sh.bbox[1]) * s;
       const label = all || w >= LABEL_MIN_W;
-      const cell = Math.max(w, label ? labelWidth(sh.name) : 0);
+      const cell = Math.max(w, label ? labelWidth(sh.name, measure) : 0);
       out.set(sh.id, { x: x + cell / 2, y: y + row.h - h / 2, s, label });
       x += cell + gap;
     }

@@ -1,13 +1,20 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { colorFor, mixOklch, type Oklch, parseOklch, rangeFor } from "@/lib/color";
+import {
+  colorFor,
+  mixOklch,
+  type Oklch,
+  parseOklch,
+  rangeFor,
+} from "@/lib/color";
 import { count, habitantes, km2, pct, soles } from "@/lib/format";
 import {
   type Box,
   gridLayout,
   LABEL_H,
   labelWidth,
+  type Measure,
   mapLayout,
   type Place,
 } from "@/lib/layout";
@@ -59,7 +66,9 @@ export function valueLabel(shape: Shape, metric: Metric): string {
     return shape.pob === undefined ? "sin datos" : habitantes(shape.pob);
   if (metric === "densidad") {
     const d = value(shape, metric);
-    return d === undefined ? "sin datos" : `${d < 10 ? d.toFixed(1) : count(d)} hab/km²`;
+    return d === undefined
+      ? "sin datos"
+      : `${d < 10 ? d.toFixed(1) : count(d)} hab/km²`;
   }
   if (metric === "porHabitante" || metric === "canon") {
     const v = value(shape, metric);
@@ -67,11 +76,18 @@ export function valueLabel(shape: Shape, metric: Metric): string {
   }
   if (metric === "omision") {
     const v = value(shape, metric);
-    return v === undefined ? "sin datos" : `${(v * 100).toFixed(v < 0.1 ? 1 : 0)}%`;
+    return v === undefined
+      ? "sin datos"
+      : `${(v * 100).toFixed(v < 0.1 ? 1 : 0)}%`;
   }
   if (metric === "digital")
     return shape.digital === undefined ? "sin datos" : `${shape.digital}/100`;
-  if (metric === "ornato" || metric === "quipu" || metric === "cobertura" || metric === "internet") {
+  if (
+    metric === "ornato" ||
+    metric === "quipu" ||
+    metric === "cobertura" ||
+    metric === "internet"
+  ) {
     const v = value(shape, metric);
     return v === undefined ? "sin datos" : pct(v);
   }
@@ -139,11 +155,34 @@ export function Stage({
     if (!el) return;
     const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
+    // Labels are packed with the width they occupy once drawn: the same canvas and the same
+    // `--font-inter` face the draw loop uses, memoized per name and refreshed when fonts land.
+    const widths = new Map<string, number>();
+    const measure: Measure = (text) => {
+      const known = widths.get(text);
+      if (known !== undefined) return known;
+      const ctx = el.getContext("2d");
+      const font =
+        getComputedStyle(el).getPropertyValue("--font-inter") || "sans-serif";
+      let w = text.length * 7.2;
+      if (ctx) {
+        ctx.font = `500 9.5px ${font}`;
+        w = ctx.measureText(text).width;
+      }
+      widths.set(text, w);
+      return w;
+    };
+
     const targets = (lvl: Level, vw: View, m: Metric) => {
       const shapes = data[lvl];
       return vw === "mapa"
         ? mapLayout(shapes, size.current)
-        : gridLayout(sortShapes(shapes, m), size.current, allNames || lvl === "dep");
+        : gridLayout(
+            sortShapes(shapes, m),
+            size.current,
+            allNames || lvl === "dep",
+            measure,
+          );
     };
 
     const retarget = (
@@ -280,7 +319,9 @@ export function Stage({
       const paper = styles.getPropertyValue("--background");
       const labels: Item[] = [];
       const callouts: Item[] = [];
-      const ck = ease(Math.min(1, Math.max(0, (now - cam.current.start) / 800)));
+      const ck = ease(
+        Math.min(1, Math.max(0, (now - cam.current.start) / 800)),
+      );
       const { from: cf, to: ct } = cam.current;
       const camK = cf.k + (ct.k - cf.k) * ck;
       const camX = cf.fx + (ct.fx - cf.fx) * ck;
@@ -302,7 +343,9 @@ export function Stage({
           it.cur = {
             ...it.cur,
             x: (it.cur.x - camX) * camK + size.current.w / 2,
-            y: (it.cur.y - camY) * camK + size.current.h * (0.5 - liftRef.current),
+            y:
+              (it.cur.y - camY) * camK +
+              size.current.h * (0.5 - liftRef.current),
             s: it.cur.s * camK,
           };
         }
@@ -320,10 +363,13 @@ export function Stage({
           dpr * (y - it.cy * s),
         );
         const stepBack =
-          back > 0 && it.level === state.current.level && !highlighted.current.has(it.shape.id)
+          back > 0 &&
+          it.level === state.current.level &&
+          !highlighted.current.has(it.shape.id)
             ? 1 - 0.78 * back
             : 1;
-        ctx.globalAlpha = a * stepBack * (it.sure.from + (it.sure.to - it.sure.from) * t);
+        ctx.globalAlpha =
+          a * stepBack * (it.sure.from + (it.sure.to - it.sure.from) * t);
         ctx.fillStyle = mixOklch(it.color.from, it.color.to, t);
         ctx.fill(it.path);
         if (it.level !== "dist") {
@@ -365,7 +411,8 @@ export function Stage({
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.textAlign = "center";
       const m = state.current.metric;
-      const serif = styles.getPropertyValue("--font-fraunces") || "Georgia, serif";
+      const serif =
+        styles.getPropertyValue("--font-fraunces") || "Georgia, serif";
       // Where each callout will be drawn, so the small labels around it can step aside instead of colliding.
       const boxes = callouts.flatMap((it) => {
         const { x, y, s } = it.cur;
@@ -384,11 +431,15 @@ export function Stage({
         const bottom = y + ((it.shape.bbox[3] - it.shape.bbox[1]) * s) / 2;
         const w = Math.max(
           (it.shape.bbox[2] - it.shape.bbox[0]) * s,
-          labelWidth(it.shape.name),
+          labelWidth(it.shape.name, measure),
         );
         if (
           boxes.some(
-            (b) => x - w / 2 < b.r && x + w / 2 > b.l && bottom < b.b && bottom + LABEL_H > b.t,
+            (b) =>
+              x - w / 2 < b.r &&
+              x + w / 2 > b.l &&
+              bottom < b.b &&
+              bottom + LABEL_H > b.t,
           )
         )
           continue;
@@ -530,7 +581,35 @@ export function Stage({
 
     const ro = new ResizeObserver(resize);
     ro.observe(el);
+
+    // Web fonts arrive after the first paint. Measure again with the real face and re-pack so a
+    // label never keeps the width of the fallback font.
+    let alive = true;
+    void document.fonts?.ready.then(() => {
+      if (!alive || size.current.w === 0) return;
+      const now = performance.now();
+      widths.clear();
+      const places = targets(
+        state.current.level,
+        state.current.view,
+        state.current.metric,
+      );
+      for (const it of items.current.values()) {
+        const to = places.get(it.shape.id);
+        if (it.level !== state.current.level || !to) continue;
+        // Move the geometry only: alpha and the running transition keep their own timeline.
+        it.from = { ...it.from, ...to };
+        it.to = { ...it.to, ...to };
+        it.cur = { ...it.cur, ...to };
+      }
+      // Re-packing must not cut a transition short: keep the deadline while shapes are still fading.
+      settledAt.current = Math.max(settledAt.current, now);
+      draw(now);
+      aim.current();
+    });
+
     return () => {
+      alive = false;
       ro.disconnect();
       cancelAnimationFrame(raf.current);
     };
